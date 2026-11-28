@@ -262,8 +262,12 @@ right-side machine status with `~/.tmux.local.conf`:
 set -g @tmux_status_preference "off"
 ```
 
-Leave `status-right` managed by `status_layout.sh` so tmux-continuum autosave
-hooks can be preserved.
+Use `@tmux_status_preference` for the layout of attached sessions.
+The layout rebuilds each session’s `status-right` when a client attaches or
+the layout refreshes, so custom text set directly there is overwritten.
+The layout preserves the autosave hook initialized by tmux-continuum on this
+server, even when a legacy override clears the global status. Set
+`@continuum-save-interval 0` to disable autosave.
 
 The shared tmux config loads `~/.tmux.local.conf` last, so local UI choices do
 not need to fork the repo config. A ready-to-copy macOS example lives at

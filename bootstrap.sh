@@ -665,36 +665,47 @@ configure_git() {
     fi
 }
 
+account_login_shell() {
+    local account="$1"
+    if [[ "$OS_TYPE" == "macos" ]]; then
+        dscl . -read "/Users/$account" UserShell |
+            awk '/^UserShell: \// { sub(/^UserShell: /, ""); print }'
+    else
+        getent passwd "$account" |
+            awk -F: -v name="$account" '$1 == name && NF == 7 { print $7 }'
+    fi
+}
+
 change_default_shell() {
+    local account
     step "Setting default shell to zsh..."
-    ZSH_PATH="$(command -v zsh || true)"
+    ZSH_PATH="$(type -P zsh || true)"
     if [[ -z "$ZSH_PATH" ]]; then
         warn "zsh not found; skipping default shell change"
         SHELL_CHANGE_STATUS="missing"
         return
     fi
 
-    if [[ "${SHELL:-}" != "$ZSH_PATH" ]]; then
-        if [[ "$OS_TYPE" == "macos" ]]; then
-            if sudo dscl . -create "/Users/$USER" UserShell "$ZSH_PATH" 2>/dev/null; then
-                info "Default shell changed to $ZSH_PATH (new terminal sessions will use zsh)"
-                SHELL_CHANGE_STATUS="changed"
-            else
-                warn "Could not change shell via dscl - run: chsh -s $ZSH_PATH"
-                SHELL_CHANGE_STATUS="failed"
-            fi
-        else
-            if chsh -s "$ZSH_PATH"; then
-                info "Default shell changed to $ZSH_PATH (new terminal sessions will use zsh)"
-                SHELL_CHANGE_STATUS="changed"
-            else
-                warn "Could not change shell - run: chsh -s $ZSH_PATH"
-                SHELL_CHANGE_STATUS="failed"
-            fi
-        fi
-    else
-        info "Default shell already set to $ZSH_PATH"
+    account="$(id -un)"
+    SHELL_CHANGE_STATUS="failed"
+    if ! LOGIN_SHELL="$(account_login_shell "$account")" || [[ -z "$LOGIN_SHELL" ]]; then
+        warn "Could not read the login shell for $account."
+        return
+    fi
+    if [[ "$LOGIN_SHELL" -ef "$ZSH_PATH" ]]; then
         SHELL_CHANGE_STATUS="already"
+        return
+    fi
+
+    if [[ "$OS_TYPE" == "macos" ]]; then
+        sudo dscl . -create "/Users/$account" UserShell "$ZSH_PATH" || return 0
+    else
+        chsh -s "$ZSH_PATH" "$account" || return 0
+    fi
+    if LOGIN_SHELL="$(account_login_shell "$account")" && [[ "$LOGIN_SHELL" -ef "$ZSH_PATH" ]]; then
+        SHELL_CHANGE_STATUS="changed"
+    else
+        warn "Could not verify zsh as the login shell for $account."
     fi
 }
 
@@ -1184,7 +1195,15 @@ fi
 # ------------------------------------------------------------------
 echo ""
 echo "════════════════════════════════════════════════"
-echo -e "${GREEN}  Dotfiles setup complete!${NC}"
+case "$SHELL_CHANGE_STATUS" in
+    changed|already)
+        info "Dotfiles setup complete. Verified login shell: $LOGIN_SHELL"
+        ;;
+    failed|missing|missing_zsh_stack)
+        warn "Dotfiles setup incomplete: the requested zsh login shell was not verified."
+        ;;
+    *) info "Dotfiles setup complete!" ;;
+esac
 echo ""
 echo -e "  Optional follow-up:"
 echo -e "  - Personal Git/GPG/GitHub auth: ${YELLOW}scripts/configure-git.sh${NC}"
@@ -1194,7 +1213,7 @@ if enabled DEPLOY_NVIM; then
     echo -e "  - Neovim plugins: ${YELLOW}nvim +PlugInstall${NC}"
 fi
 if [[ "$SHELL_CHANGE_STATUS" == "failed" && -n "${ZSH_PATH:-}" ]]; then
-    echo -e "  - Default shell was not changed. Run: ${YELLOW}chsh -s $ZSH_PATH${NC}"
+    echo -e "  - Check the account login shell. To retry, run: ${YELLOW}chsh -s $ZSH_PATH${NC}"
 fi
 if [[ "$START_ZSH_READY" != "1" ]]; then
     if [[ "$ZSH_COMMAND_STATUS" == "missing" ]]; then
@@ -1212,6 +1231,16 @@ if [[ "$START_ZSH_READY" != "1" ]]; then
     fi
 fi
 echo "════════════════════════════════════════════════"
+
+case "$SHELL_CHANGE_STATUS" in
+    failed|missing|missing_zsh_stack)
+        # Keep the installer alive to return failure after the user exits zsh.
+        if [[ "$START_ZSH_READY" == "1" ]]; then
+            (start_zsh_session) || true
+        fi
+        exit 1
+        ;;
+esac
 
 if [[ "$START_ZSH_READY" == "1" ]]; then
     start_zsh_session
