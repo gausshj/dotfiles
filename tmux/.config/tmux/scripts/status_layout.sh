@@ -98,15 +98,41 @@ continuum_save_enabled() {
     is_uint "$interval" && ((interval > 0))
 }
 
+# Continuum inserts this interpolation into the global status only after its
+# primary-server check. Remember exactly what this server observed during TPM
+# initialization; never construct a command from an installed plugin path.
+continuum_hook_pattern='(#\([^)]*tmux-continuum/scripts/continuum_save\.sh\))'
+continuum_cache='@dotfiles_continuum_hook'
+
+capture_continuum_hook() {
+    local global_status
+    global_status="$(tmux show-option -gqv status-right)"
+    if [[ "$global_status" =~ $continuum_hook_pattern ]]; then
+        tmux set-option -s "$continuum_cache" "${BASH_REMATCH[1]}"
+    else
+        tmux set-option -suq "$continuum_cache"
+    fi
+}
+
+restore_global_continuum_hook() {
+    local global_status hook
+    global_status="$(tmux show-option -gqv status-right)"
+    hook="$(tmux show-option -sqv "$continuum_cache")"
+    if [[ "$(tmux show-option -gqv @continuum-save-interval)" == 0 ]]; then
+        if [[ "$global_status" =~ $continuum_hook_pattern ]]; then
+            tmux set-option -g status-right "${global_status/"${BASH_REMATCH[1]}"/}"
+        fi
+    elif [[ -n "$hook" && ! "$global_status" =~ $continuum_hook_pattern ]]; then
+        tmux set-option -g status-right "$hook$global_status"
+    fi
+}
+
 continuum_save_command() {
-    local pattern
     local value
-
     continuum_save_enabled || return 0
-
-    pattern='(#\([^)]*tmux-continuum/scripts/continuum_save\.sh\))'
-    for value in "$(show_session_option status-right 2>/dev/null || true)" "$(tmux show-option -gqv status-right 2>/dev/null || true)"; do
-        if [[ "$value" =~ $pattern ]]; then
+    [[ "$(tmux show-option -gqv @continuum-save-interval)" != 0 ]] || return 0
+    for value in "$(tmux show-option -gqv status-right)" "$(tmux show-option -sqv "$continuum_cache")"; do
+        if [[ "$value" =~ $continuum_hook_pattern ]]; then
             printf '%s\n' "${BASH_REMATCH[1]}"
             return 0
         fi
@@ -341,7 +367,7 @@ command="apply"
 
 while (($#)); do
     case "$1" in
-        apply | apply-all | apply-all-deferred | print)
+        apply | apply-all | apply-all-deferred | capture-continuum | restore-continuum | print)
             command="$1"
             ;;
         -t | --target)
@@ -373,6 +399,8 @@ while (($#)); do
 done
 
 case "$command" in
+    capture-continuum) capture_continuum_hook ;;
+    restore-continuum) restore_global_continuum_hook ;;
     apply)
         apply_one
         ;;

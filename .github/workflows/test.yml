@@ -80,3 +80,43 @@ jobs:
             tmux -S /tmp/dotfiles-test.sock -f tmux/.tmux.conf new-session -d -s dotfiles-test
             tmux -S /tmp/dotfiles-test.sock kill-server
           '
+
+  fresh-login:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install login test dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl git zsh openssh-server python3-pexpect
+      - name: Verify account updates and a fresh SSH login
+        run: |
+          bash tests/login-shell.sh
+          bash tests/login-ssh.sh
+
+  tmux-continuum:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: tmux-plugins/tpm
+          ref: 99469c4a9b1ccf77fade25842dc7bafbc8ce9946
+          path: .fixtures/tpm
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: tmux-plugins/tmux-continuum
+          ref: 0698e8f4b17d6454c71bf5212895ec055c578da0
+          path: .fixtures/tmux-continuum
+          persist-credentials: false
+      - name: Exercise installed plugins in isolated tmux servers
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tmux zsh procps python3
+          useradd -m tmux-test
+          runuser -u tmux-test -- python3 tests/tmux-continuum.py .fixtures/tpm .fixtures/tmux-continuum
